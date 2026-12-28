@@ -9,7 +9,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Verifies the cryptographic HMAC-SHA256 signature sent with incoming K Khay IPN webhooks.
 pub fn verify_webhook_signature(payload: &[u8], signature: &str, secret: &str) -> bool {
-    let sig = signature.trim();
+    let sig = signature.trim().to_ascii_lowercase();
     let sec = secret.trim();
     if sig.is_empty() || sec.is_empty() {
         return false;

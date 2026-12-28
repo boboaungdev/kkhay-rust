@@ -1,6 +1,6 @@
 [package]
 name = "kkhay"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 authors = ["K Khay <support@kkhay.com>"]
 description = "Official Rust SDK for K Khay Gateway (USDT, USDC, BTC, ETH, SOL, TON, BNB, TRX, DOGE, XRP, LTC across 190+ chains)"

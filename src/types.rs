@@ -1,5 +1,11 @@
 use serde::{Deserialize, Serialize};
 
+pub const EVENT_PAYMENT_PAID: &str = "payment.paid";
+pub const EVENT_PAYMENT_FINISHED: &str = "payment.finished";
+pub const EVENT_PAYMENT_CONFIRMING: &str = "payment.confirming";
+pub const EVENT_PAYMENT_FAILED: &str = "payment.failed";
+pub const EVENT_INVOICE_CANCELED: &str = "invoice.canceled";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum InvoiceStatus {
@@ -34,6 +40,8 @@ pub struct CreateInvoiceRequest {
     pub pay_network: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", alias = "pay_token")]
     pub pay_token: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none", alias = "invoice_type")]
+    pub invoice_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", alias = "order_id")]
     pub order_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,7 +66,7 @@ pub struct CreateInvoiceRequest {
 #[serde(rename_all = "camelCase")]
 pub struct Invoice {
     pub id: String,
-    #[serde(alias = "gateway_id", alias = "merchantId", alias = "merchant_id")]
+    #[serde(alias = "gateway_id")]
     pub gateway_id: Option<String>,
     #[serde(alias = "order_id")]
     pub order_id: Option<String>,
@@ -119,6 +127,15 @@ pub struct GetInvoiceResponse {
     pub payments: Vec<PaymentRecord>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ListInvoicesQuery {
+    pub page: Option<u32>,
+    pub limit: Option<u32>,
+    pub status: Option<String>,
+    pub invoice_type: Option<String>,
+    pub search: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListInvoicesResponse {
@@ -144,6 +161,8 @@ pub struct WebhookEvent {
     pub event: String,
     #[serde(alias = "id", alias = "invoice_id", alias = "invoiceId")]
     pub invoice_id: String,
+    #[serde(alias = "gateway_id")]
+    pub gateway_id: Option<String>,
     #[serde(alias = "order_id")]
     pub order_id: Option<String>,
     #[serde(alias = "amount", alias = "price_amount")]
@@ -160,6 +179,7 @@ pub struct WebhookEvent {
     pub deposit_address: Option<String>,
     #[serde(alias = "tx_hash")]
     pub tx_hash: Option<String>,
+    #[serde(default)]
     pub status: String,
     pub timestamp: Option<String>,
     #[serde(default)]

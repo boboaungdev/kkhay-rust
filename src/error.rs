@@ -7,6 +7,7 @@ pub enum KkhayError {
         status: u16,
         message: String,
         code: Option<String>,
+        retry_after: Option<u64>,
     },
 
     #[error("HTTP client error: {0}")]

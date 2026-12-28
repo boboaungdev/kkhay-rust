@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::error::KkhayError;
 use crate::types::{
     CreateInvoiceRequest, CreateInvoiceResponse, GetInvoiceResponse, HealthResponse,
-    ListInvoicesResponse,
+    ListInvoicesQuery, ListInvoicesResponse,
 };
 
 #[derive(Clone, Debug)]
@@ -15,6 +15,8 @@ pub struct KkhayClient {
 }
 
 impl KkhayClient {
+    pub const VERSION: &'static str = "1.0.5";
+
     /// Create a new K Khay Gateway Client instance.
     pub fn new(api_key: impl Into<String>) -> Result<Self, KkhayError> {
         Self::with_options(api_key, "https://api.kkhay.com", Duration::from_secs(30))
@@ -40,7 +42,7 @@ impl KkhayClient {
         );
         headers.insert(
             "User-Agent",
-            HeaderValue::from_static("kkhay-rust/1.0.4"),
+            HeaderValue::from_static("kkhay-rust/1.0.5"),
         );
 
         let http = reqwest::Client::builder()
@@ -105,14 +107,8 @@ impl KkhayClient {
             .send()
             .await?;
 
-        let status = resp.status().as_u16();
-        if status >= 400 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KkhayError::Api {
-                status,
-                message: body,
-                code: None,
-            });
+        if resp.status().as_u16() >= 400 {
+            return Err(Self::parse_error_response(resp).await);
         }
 
         let result = resp.json::<CreateInvoiceResponse>().await?;
@@ -129,14 +125,8 @@ impl KkhayClient {
         let url = self.get_url(&format!("/v1/gateway/invoices/{}", clean_id));
         let resp = self.http.get(&url).send().await?;
 
-        let status = resp.status().as_u16();
-        if status >= 400 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KkhayError::Api {
-                status,
-                message: body,
-                code: None,
-            });
+        if resp.status().as_u16() >= 400 {
+            return Err(Self::parse_error_response(resp).await);
         }
 
         let result = resp.json::<GetInvoiceResponse>().await?;
@@ -150,31 +140,51 @@ impl KkhayClient {
         limit: Option<u32>,
         status: Option<&str>,
     ) -> Result<ListInvoicesResponse, KkhayError> {
-        let mut url = self.get_url("/v1/gateway/invoices");
-        let mut query = Vec::new();
-        if let Some(p) = page {
-            query.push(format!("page={}", p));
+        let query = ListInvoicesQuery {
+            page,
+            limit,
+            status: status.map(|s| s.to_string()),
+            invoice_type: None,
+            search: None,
+        };
+        self.list_invoices_with_query(&query).await
+    }
+
+    /// List and paginate gateway invoices with full filter support.
+    pub async fn list_invoices_with_query(
+        &self,
+        query: &ListInvoicesQuery,
+    ) -> Result<ListInvoicesResponse, KkhayError> {
+        let url = self.get_url("/v1/gateway/invoices");
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(p) = query.page {
+            params.push(("page", p.to_string()));
         }
-        if let Some(l) = limit {
-            query.push(format!("limit={}", l));
+        if let Some(l) = query.limit {
+            params.push(("limit", l.to_string()));
         }
-        if let Some(s) = status {
-            query.push(format!("status={}", s));
+        if let Some(ref s) = query.status {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                params.push(("status", trimmed.to_string()));
+            }
+        }
+        if let Some(ref t) = query.invoice_type {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                params.push(("type", trimmed.to_string()));
+            }
+        }
+        if let Some(ref q) = query.search {
+            let trimmed = q.trim();
+            if !trimmed.is_empty() {
+                params.push(("search", trimmed.to_string()));
+            }
         }
 
-        if !query.is_empty() {
-            url = format!("{}?{}", url, query.join("&"));
-        }
-
-        let resp = self.http.get(&url).send().await?;
-        let status_code = resp.status().as_u16();
-        if status_code >= 400 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KkhayError::Api {
-                status: status_code,
-                message: body,
-                code: None,
-            });
+        let resp = self.http.get(&url).query(&params).send().await?;
+        if resp.status().as_u16() >= 400 {
+            return Err(Self::parse_error_response(resp).await);
         }
 
         let result = resp.json::<ListInvoicesResponse>().await?;
@@ -186,17 +196,55 @@ impl KkhayClient {
         let url = self.get_url("/health");
         let resp = self.http.get(&url).send().await?;
 
-        let status = resp.status().as_u16();
-        if status >= 400 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KkhayError::Api {
-                status,
-                message: body,
-                code: None,
-            });
+        if resp.status().as_u16() >= 400 {
+            return Err(Self::parse_error_response(resp).await);
         }
 
         let result = resp.json::<HealthResponse>().await?;
         Ok(result)
+    }
+
+    async fn parse_error_response(resp: reqwest::Response) -> KkhayError {
+        let status = resp.status().as_u16();
+        let header_retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&n| n > 0);
+
+        let body = resp.text().await.unwrap_or_default();
+        let parsed_json: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+
+        let code = parsed_json
+            .as_ref()
+            .and_then(|v| v.get("code"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let message = parsed_json
+            .as_ref()
+            .and_then(|v| {
+                v.get("message")
+                    .or_else(|| v.get("error"))
+                    .and_then(|m| m.as_str())
+            })
+            .map(|s| s.to_string())
+            .unwrap_or(body);
+
+        let retry_after = header_retry_after.or_else(|| {
+            parsed_json
+                .as_ref()
+                .and_then(|v| v.get("retryAfter"))
+                .and_then(|v| v.as_u64())
+                .filter(|&n| n > 0)
+        });
+
+        KkhayError::Api {
+            status,
+            message,
+            code,
+            retry_after,
+        }
     }
 }
